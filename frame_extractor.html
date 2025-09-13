@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Video Frame Extractor</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f0f4f8;
+            color: #334155;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            padding: 1rem;
+        }
+
+        .container {
+            max-width: 900px;
+            width: 100%;
+            background-color: #ffffff;
+            border-radius: 1rem;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+            padding: 2.5rem;
+        }
+        
+        #frame-container img {
+            border-radius: 0.5rem;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            transition: transform 0.2s ease-in-out;
+        }
+        
+        #frame-container img:hover {
+            transform: scale(1.05);
+        }
+
+        .spinner {
+            border: 4px solid rgba(0, 0, 0, 0.1);
+            border-left-color: #3b82f6;
+            border-radius: 50%;
+            width: 2rem;
+            height: 2rem;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            to {
+                transform: rotate(360deg);
+            }
+        }
+    </style>
+</head>
+<body class="selection:bg-blue-200">
+    <div class="container">
+        <h1 class="text-3xl font-extrabold text-center mb-6 text-blue-800">Video Frame Extractor</h1>
+        <p class="text-center text-gray-500 mb-8">
+            Upload a video and extract frames to use on your website.
+        </p>
+
+        <!-- Video upload and controls -->
+        <div class="flex flex-col sm:flex-row items-center justify-center gap-4 mb-8">
+            <label class="w-full sm:w-auto">
+                <input id="video-input" type="file" accept="video/*" class="hidden" />
+                <div class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-6 rounded-full cursor-pointer transition-colors duration-300 text-center">
+                    <span id="file-label">Select Video File</span>
+                </div>
+            </label>
+            <div class="w-full sm:w-auto flex items-center gap-2">
+                <input id="interval-input" type="number" value="1" min="0.1" step="0.1" class="w-24 p-2 text-center rounded-md border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                <span class="text-gray-500">seconds per frame</span>
+            </div>
+            <button id="extract-button" class="w-full sm:w-auto bg-green-500 hover:bg-green-600 text-white font-bold py-3 px-6 rounded-full transition-colors duration-300 focus:outline-none focus:ring-2 focus:ring-green-500 disabled:bg-gray-400 disabled:cursor-not-allowed" disabled>
+                Extract Frames
+            </button>
+        </div>
+
+        <div id="status-message" class="text-center text-red-500 mb-4 font-medium hidden"></div>
+
+        <!-- Hidden video and canvas for processing -->
+        <video id="video-element" class="hidden" preload="metadata"></video>
+        <canvas id="canvas-element" class="hidden"></canvas>
+
+        <button id="download-button" class="w-full bg-blue-500 hover:bg-blue-600 text-white font-bold py-3 px-6 rounded-full transition-colors duration-300 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-400 disabled:cursor-not-allowed hidden">
+            Download All Frames
+        </button>
+
+        <!-- Container for extracted frames -->
+        <div id="loading-spinner" class="hidden flex justify-center items-center py-12">
+            <div class="spinner"></div>
+        </div>
+        <div id="frame-container" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6 mt-6">
+            <!-- Extracted frames will be appended here -->
+        </div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const videoInput = document.getElementById('video-input');
+            const fileLabel = document.getElementById('file-label');
+            const intervalInput = document.getElementById('interval-input');
+            const extractButton = document.getElementById('extract-button');
+            const downloadButton = document.getElementById('download-button');
+            const statusMessage = document.getElementById('status-message');
+            const loadingSpinner = document.getElementById('loading-spinner');
+            const frameContainer = document.getElementById('frame-container');
+            const videoElement = document.getElementById('video-element');
+            const canvasElement = document.getElementById('canvas-element');
+            const ctx = canvasElement.getContext('2d');
+
+            let videoFile = null;
+            let extractedFrames = [];
+
+            // Handle file selection
+            videoInput.addEventListener('change', (e) => {
+                videoFile = e.target.files[0];
+                if (videoFile) {
+                    fileLabel.textContent = videoFile.name;
+                    extractButton.disabled = false;
+                    statusMessage.classList.add('hidden');
+                } else {
+                    fileLabel.textContent = 'Select Video File';
+                    extractButton.disabled = true;
+                }
+                frameContainer.innerHTML = '';
+                downloadButton.classList.add('hidden');
+            });
+
+            // Handle extract button click
+            extractButton.addEventListener('click', () => {
+                if (!videoFile) {
+                    statusMessage.textContent = 'Please select a video file first.';
+                    statusMessage.classList.remove('hidden');
+                    return;
+                }
+                
+                extractButton.disabled = true;
+                loadingSpinner.classList.remove('hidden');
+                frameContainer.innerHTML = '';
+                downloadButton.classList.add('hidden');
+                statusMessage.classList.add('hidden');
+                extractedFrames = [];
+
+                const videoURL = URL.createObjectURL(videoFile);
+                videoElement.src = videoURL;
+                
+                videoElement.onloadedmetadata = async () => {
+                    const duration = videoElement.duration;
+                    const interval = parseFloat(intervalInput.value);
+                    if (isNaN(interval) || interval <= 0) {
+                        statusMessage.textContent = 'Please enter a valid interval greater than 0.';
+                        statusMessage.classList.remove('hidden');
+                        extractButton.disabled = false;
+                        loadingSpinner.classList.add('hidden');
+                        return;
+                    }
+
+                    // Set canvas dimensions to match video
+                    canvasElement.width = videoElement.videoWidth;
+                    canvasElement.height = videoElement.videoHeight;
+                    
+                    const frameCount = Math.floor(duration / interval);
+                    
+                    for (let i = 0; i <= frameCount; i++) {
+                        const currentTime = i * interval;
+                        await seekVideo(currentTime);
+                        
+                        // Draw the frame onto the canvas
+                        ctx.drawImage(videoElement, 0, 0, canvasElement.width, canvasElement.height);
+                        
+                        // Convert canvas to image data URL and display
+                        const imageDataURL = canvasElement.toDataURL('image/jpeg', 0.9);
+                        extractedFrames.push(imageDataURL);
+                        
+                        const img = document.createElement('img');
+                        img.src = imageDataURL;
+                        img.alt = `Frame ${i + 1}`;
+                        frameContainer.appendChild(img);
+                    }
+                    
+                    loadingSpinner.classList.add('hidden');
+                    extractButton.disabled = false;
+                    if (extractedFrames.length > 0) {
+                        downloadButton.classList.remove('hidden');
+                    }
+                    URL.revokeObjectURL(videoURL);
+                };
+                
+                videoElement.onerror = () => {
+                    statusMessage.textContent = 'Failed to load video. Please try another file.';
+                    statusMessage.classList.remove('hidden');
+                    loadingSpinner.classList.add('hidden');
+                    extractButton.disabled = false;
+                    URL.revokeObjectURL(videoURL);
+                };
+            });
+
+            // Handle download button click
+            downloadButton.addEventListener('click', () => {
+                const zip = new JSZip();
+                const folderName = 'video-frames';
+                const folder = zip.folder(folderName);
+                
+                extractedFrames.forEach((frame, index) => {
+                    const base64Data = frame.split(',')[1];
+                    folder.file(`frame-${index + 1}.jpeg`, base64Data, { base64: true });
+                });
+                
+                zip.generateAsync({ type: 'blob' }).then(function(content) {
+                    const a = document.createElement('a');
+                    document.body.appendChild(a);
+                    a.style = 'display: none';
+                    const url = URL.createObjectURL(content);
+                    a.href = url;
+                    a.download = `${folderName}.zip`;
+                    a.click();
+                    window.URL.revokeObjectURL(url);
+                    document.body.removeChild(a);
+                });
+            });
+
+            // Helper function to handle video seeking
+            function seekVideo(time) {
+                return new Promise((resolve) => {
+                    videoElement.currentTime = time;
+                    const onSeeked = () => {
+                        videoElement.removeEventListener('seeked', onSeeked);
+                        resolve();
+                    };
+                    videoElement.addEventListener('seeked', onSeeked);
+                });
+            }
+        });
+    </script>
+    <!-- Include JSZip library for creating zip files -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+</body>
+</html>
